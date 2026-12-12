@@ -14,40 +14,35 @@ pipeline {
         DEPLOY_DIR = '/home/ubuntu/javawebapp'
     }
 
-    options {
-        timestamps()
-    }
-
     stages {
 
         stage('Checkout') {
             steps {
-                echo 'Downloading source code from GitHub'
                 checkout scm
             }
         }
 
         stage('Check Java and Maven') {
             steps {
-                sh 'java --version'
-                sh 'mvn --version'
+                bat 'java --version'
+                bat 'mvn --version'
             }
         }
 
         stage('Build and Test') {
             steps {
-                echo 'Building Java application using Maven'
-                sh 'mvn -B clean verify'
+                bat 'mvn -B clean verify'
             }
         }
 
         stage('Verify JAR') {
             steps {
-                sh '''
-                    set -e
-                    echo "Checking generated JAR file..."
-                    test -f "target/${APP_NAME}.jar"
-                    ls -lh target/${APP_NAME}.jar
+                bat '''
+                    if not exist target\\java-web-app.jar (
+                        echo JAR file not found
+                        exit /b 1
+                    )
+                    dir target\\java-web-app.jar
                 '''
             }
         }
@@ -55,30 +50,16 @@ pipeline {
         stage('Deploy to Cloud Server') {
             steps {
                 sshagent(credentials: ['ec2-deploy-key']) {
-                    sh '''
-                        set -e
+                    bat '''
+                        ssh -o StrictHostKeyChecking=yes %DEPLOY_USER%@%DEPLOY_HOST% "mkdir -p %DEPLOY_DIR%"
 
-                        mkdir -p ~/.ssh
-                        chmod 700 ~/.ssh
+                        scp target/java-web-app.jar %DEPLOY_USER%@%DEPLOY_HOST%:%DEPLOY_DIR%/app.jar
 
-                        ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+                        ssh %DEPLOY_USER%@%DEPLOY_HOST% "sudo systemctl restart javawebapp"
 
-                        ssh "$DEPLOY_USER@$DEPLOY_HOST" \
-                            "mkdir -p $DEPLOY_DIR"
+                        ssh %DEPLOY_USER%@%DEPLOY_HOST% "sudo systemctl is-active --quiet javawebapp"
 
-                        scp "target/${APP_NAME}.jar" \
-                            "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_DIR/app.jar"
-
-                        ssh "$DEPLOY_USER@$DEPLOY_HOST" \
-                            "sudo systemctl restart javawebapp"
-
-                        ssh "$DEPLOY_USER@$DEPLOY_HOST" \
-                            "sudo systemctl is-active --quiet javawebapp"
-
-                        echo "Application deployed successfully"
-
-                        curl --fail --retry 10 --retry-delay 3 \
-                            "http://$DEPLOY_HOST:8080/api/health"
+                        curl.exe --fail --retry 10 --retry-delay 3 http://%DEPLOY_HOST%:8080/api/health
                     '''
                 }
             }
